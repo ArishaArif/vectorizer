@@ -1,0 +1,59 @@
+services:
+  # Production-shaped: one container serving the API and the built UI.
+  vectorizer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vectorizer:latest
+    ports:
+      - "${VECTORIZER_PORT:-8080}:8080"
+    volumes:
+      - vectorizer-data:/data
+    environment:
+      VECTORIZER_JOB_TTL_MINUTES: "60"
+      VECTORIZER_MAX_UPLOAD_BYTES: "20971520"
+      VECTORIZER_MAX_DIMENSION: "8000"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 2G
+
+  # Dev profile: `docker compose --profile dev up`
+  # Backend reloads on change; Vite serves the UI on :5173 and proxies /api.
+  api-dev:
+    profiles: ["dev"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
+    user: root
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend/app:/app/app
+      - vectorizer-dev-data:/data
+    environment:
+      VECTORIZER_JOB_TTL_MINUTES: "60"
+
+  web-dev:
+    profiles: ["dev"]
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - vectorizer-node-modules:/app/node_modules
+    environment:
+      VITE_API_TARGET: http://api-dev:8080
+    depends_on:
+      - api-dev
+
+volumes:
+  vectorizer-data:
+  vectorizer-dev-data:
+  vectorizer-node-modules:
