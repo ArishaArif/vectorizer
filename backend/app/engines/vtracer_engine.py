@@ -1,3 +1,4 @@
+
 """VTracer-backed engine: full-colour tracing via the Rust bindings."""
 
 from __future__ import annotations
@@ -19,10 +20,8 @@ class VTracerEngine:
             width, height = im.size
 
         try:
-            svg = vtracer.convert_raw_image_to_svg(
-                image_path.read_bytes(),
-                img_format="png",
-                colormode=params["colormode"],
+            config = vtracer.Config(
+                clustering=params["colormode"],
                 hierarchical=params["hierarchical"],
                 mode=params["mode"],
                 filter_speckle=int(params["filter_speckle"]),
@@ -33,9 +32,16 @@ class VTracerEngine:
                 splice_threshold=int(params["splice_threshold"]),
                 path_precision=int(params["path_precision"]),
             )
-        except Exception as exc:  # the Rust binding surfaces bare exceptions
+
+            svg = config.convert_bytes(
+                image_path.read_bytes(),
+                format="png",
+            )
+
+        except Exception as exc:
             raise TraceError(f"VTracer failed: {exc}") from exc
 
         if not svg or "<svg" not in svg:
             raise TraceError("VTracer produced no vector output")
+
         return TraceResult(svg=svg, width=width, height=height)
