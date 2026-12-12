@@ -22,3 +22,8 @@ backend/app/static/
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example

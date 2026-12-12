@@ -1,4 +1,6 @@
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import {
   ApiError,
   fetchConfig,
@@ -6,13 +8,28 @@ import {
   sourceUrl,
   uploadImage,
 } from "./api/client";
+
+import {
+  getCurrentUser,
+  login,
+  logout,
+  register,
+  type AuthUser,
+} from "./api/auth";
+
+import LandingPage from "./components/LandingPage";
+import SignIn from "./components/SignIn";
+import SignUp from "./components/SignUp";
+
 import { CompareCanvas, type ViewMode } from "./components/CompareCanvas";
 import { ControlPanel } from "./components/ControlPanel";
 import { Dropzone } from "./components/Dropzone";
 import { ExportBar } from "./components/ExportBar";
 import { StatsBar } from "./components/StatsBar";
+
 import { useDebouncedPreview } from "./hooks/useDebouncedPreview";
 import { defaultsFor, mergeParams } from "./lib/params";
+
 import type {
   AppConfig,
   ExportFormat,
@@ -21,6 +38,8 @@ import type {
   UploadResult,
 } from "./lib/types";
 
+type Screen = "landing" | "signin" | "signup" | "workspace";
+
 const VIEW_MODES: { id: ViewMode; label: string }[] = [
   { id: "wipe", label: "Wipe" },
   { id: "split", label: "Side by side" },
@@ -28,23 +47,59 @@ const VIEW_MODES: { id: ViewMode; label: string }[] = [
 ];
 
 export function App() {
+  const [screen, setScreen] = useState<Screen>("landing");
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
+
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
   const [engineId, setEngineId] = useState("vtracer");
   const [params, setParams] = useState<ParamValues>({});
   const [mode, setMode] = useState<ViewMode>("wipe");
+
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  // Restore an existing authenticated session.
+  useEffect(() => {
+    let active = true;
+
+    getCurrentUser()
+      .then((currentUser) => {
+        if (!active) return;
+
+        if (currentUser) {
+          setUser(currentUser);
+          setScreen("workspace");
+        }
+      })
+      .catch(() => {
+        if (active) logout();
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load vectorization configuration.
   useEffect(() => {
     const controller = new AbortController();
+
     fetchConfig(controller.signal)
       .then((loaded) => {
         setConfig(loaded);
+
         const first = loaded.engines[0];
+
         if (first) {
           setEngineId(first.id);
           setParams(defaultsFor(first));
@@ -52,11 +107,48 @@ export function App() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+
         setConfigError(
-          error instanceof ApiError ? error.message : "Could not reach the server.",
+          error instanceof ApiError
+            ? error.message
+            : "Could not reach the server.",
         );
       });
+
     return () => controller.abort();
+  }, []);
+
+  // Authentication handlers.
+  const handleSignIn = useCallback(
+    async (email: string, password: string) => {
+      const response = await login(email, password);
+
+      setUser(response.user);
+      setScreen("workspace");
+    },
+    [],
+  );
+
+  const handleSignUp = useCallback(
+    async (name: string, email: string, password: string) => {
+      const response = await register(name, email, password);
+
+      setUser(response.user);
+      setScreen("workspace");
+    },
+    [],
+  );
+
+  const handleLogout = useCallback(() => {
+    logout();
+
+    setUser(null);
+    setUpload(null);
+    setUploadError(null);
+    setExportError(null);
+    setExporting(null);
+
+    setScreen("landing");
   }, []);
 
   const { result, tracing, error: traceError } = useDebouncedPreview(
@@ -65,65 +157,94 @@ export function App() {
     params,
   );
 
-  // The traced SVG is shown through an <img>, which sandboxes it: no scripts and
-  // no external references, unlike inlining the markup into the document.
+  // Display SVG through an image element for isolation.
   const vectorUrl = useMemo(() => {
     if (!result?.svg) return null;
-    return URL.createObjectURL(new Blob([result.svg], { type: "image/svg+xml" }));
+
+    return URL.createObjectURL(
+      new Blob([result.svg], { type: "image/svg+xml" }),
+    );
   }, [result?.svg]);
 
   const previousUrl = useRef<string | null>(null);
+
   useEffect(() => {
     const stale = previousUrl.current;
     previousUrl.current = vectorUrl;
+
     if (stale) URL.revokeObjectURL(stale);
   }, [vectorUrl]);
-  useEffect(() => () => {
-    if (previousUrl.current) URL.revokeObjectURL(previousUrl.current);
-  }, []);
 
+  useEffect(
+    () => () => {
+      if (previousUrl.current) {
+        URL.revokeObjectURL(previousUrl.current);
+      }
+    },
+    [],
+  );
+
+  // Image upload.
   const handleFile = useCallback(async (file: File) => {
     setUploading(true);
     setUploadError(null);
     setExportError(null);
+
     try {
       setUpload(await uploadImage(file));
     } catch (error) {
       setUploadError(
-        error instanceof ApiError ? error.message : "Upload failed. Please try again.",
+        error instanceof ApiError
+          ? error.message
+          : "Upload failed. Please try again.",
       );
     } finally {
       setUploading(false);
     }
   }, []);
 
-  const engine = config?.engines.find((candidate) => candidate.id === engineId);
+  const engine = config?.engines.find(
+    (candidate) => candidate.id === engineId,
+  );
 
+  // Engine selection.
   const handleEngineChange = useCallback(
     (id: string) => {
-      const next = config?.engines.find((candidate) => candidate.id === id);
+      const next = config?.engines.find(
+        (candidate) => candidate.id === id,
+      );
+
       if (!next) return;
+
       setEngineId(id);
       setParams(defaultsFor(next));
     },
     [config],
   );
 
+  // Preset selection.
   const handlePreset = useCallback(
     (preset: Preset) => {
-      const target = config?.engines.find((c) => c.id === preset.engine);
+      const target = config?.engines.find(
+        (candidate) => candidate.id === preset.engine,
+      );
+
       if (!target) return;
+
       setEngineId(target.id);
       setParams(mergeParams(target, preset.params));
     },
     [config],
   );
 
+  // Export.
   const handleExport = useCallback(
     async (format: ExportFormat) => {
       if (!upload) return;
+
       setExporting(format);
       setExportError(null);
+
       try {
         const { blob, filename } = await requestExport(
           upload.job_id,
@@ -131,17 +252,23 @@ export function App() {
           params,
           format,
         );
+
         const href = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
+
         anchor.href = href;
         anchor.download = filename;
+
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
+
         URL.revokeObjectURL(href);
       } catch (error) {
         setExportError(
-          error instanceof ApiError ? error.message : "Export failed. Please try again.",
+          error instanceof ApiError
+            ? error.message
+            : "Export failed. Please try again.",
         );
       } finally {
         setExporting(null);
@@ -151,12 +278,64 @@ export function App() {
   );
 
   const reset = useCallback(() => {
-    if (engine) setParams(defaultsFor(engine));
+    if (engine) {
+      setParams(defaultsFor(engine));
+    }
   }, [engine]);
+
+  // Prevent unauthenticated access while restoring a session.
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#080B12] text-sm text-slate-400">
+        Loading Vector AI...
+      </div>
+    );
+  }
+
+  // Landing page.
+  if (screen === "landing") {
+    return (
+      <LandingPage
+        onStart={() => setScreen("signup")}
+        onSignIn={() => setScreen("signin")}
+      />
+    );
+  }
+
+  // Sign in.
+  if (screen === "signin") {
+    return (
+      <SignIn
+        onBack={() => setScreen("landing")}
+        onSignUp={() => setScreen("signup")}
+        onContinue={handleSignIn}
+      />
+    );
+  }
+
+  // Sign up.
+  if (screen === "signup") {
+    return (
+      <SignUp
+        onBack={() => setScreen("landing")}
+        onSignIn={() => setScreen("signin")}
+        onContinue={handleSignUp}
+      />
+    );
+  }
+
+  // Workspace is only rendered for authenticated users.
+  if (!user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#080B12] text-slate-400">
+        Please sign in to continue.
+      </div>
+    );
+  }
 
   if (configError) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
+      <div className="flex h-full items-center justify-center bg-slate-950 p-6">
         <p className="rounded-lg bg-red-950/60 px-5 py-4 text-sm text-red-300 ring-1 ring-red-900">
           {configError}
         </p>
@@ -168,12 +347,43 @@ export function App() {
     <div className="flex h-full flex-col bg-slate-950">
       <header className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-3">
         <div className="flex items-center gap-2.5">
-          <svg viewBox="0 0 24 24" className="h-6 w-6 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 20c6-2 8-10 16-16" />
-            <rect x="2" y="18" width="4" height="4" rx="1" fill="currentColor" stroke="none" />
-            <rect x="18" y="2" width="4" height="4" rx="1" fill="currentColor" stroke="none" />
+          <svg
+            viewBox="0 0 24 24"
+            className="h-6 w-6 text-cyan-400"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            aria-hidden
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M4 20c6-2 8-10 16-16"
+            />
+            <rect
+              x="2"
+              y="18"
+              width="4"
+              height="4"
+              rx="1"
+              fill="currentColor"
+              stroke="none"
+            />
+            <rect
+              x="18"
+              y="2"
+              width="4"
+              height="4"
+              rx="1"
+              fill="currentColor"
+              stroke="none"
+            />
           </svg>
-          <h1 className="text-base font-semibold tracking-tight text-slate-100">Vectorizer</h1>
+
+          <h1 className="text-base font-semibold tracking-tight text-slate-100">
+            Vector AI
+          </h1>
+
           {upload && (
             <span className="ml-2 truncate text-sm text-slate-500">
               {upload.filename} · {upload.width}×{upload.height}
@@ -181,7 +391,7 @@ export function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {upload && (
             <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-1 text-xs">
               {VIEW_MODES.map((option) => (
@@ -200,6 +410,7 @@ export function App() {
               ))}
             </div>
           )}
+
           {upload && (
             <button
               type="button"
@@ -213,12 +424,24 @@ export function App() {
               New image
             </button>
           )}
+
+          <span className="hidden max-w-40 truncate text-xs text-slate-400 sm:block">
+            {user.email}
+          </span>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+          >
+            Sign out
+          </button>
         </div>
       </header>
 
       {!config ? (
         <div className="flex flex-1 items-center justify-center text-sm text-slate-500">
-          Loading…
+          Loading...
         </div>
       ) : !upload ? (
         <main className="flex-1 overflow-auto">
@@ -244,11 +467,12 @@ export function App() {
           </div>
 
           <aside className="flex w-[340px] shrink-0 flex-col border-l border-slate-800 bg-slate-950">
-            {/* Settings scroll; the stats and download actions stay pinned so the
-                primary action is never below the fold on a short window. */}
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-5">
               {(traceError || exportError) && (
-                <p role="alert" className="rounded-lg bg-red-950/60 px-3 py-2.5 text-sm text-red-300 ring-1 ring-red-900">
+                <p
+                  role="alert"
+                  className="rounded-lg bg-red-950/60 px-3 py-2.5 text-sm text-red-300 ring-1 ring-red-900"
+                >
                   {traceError ?? exportError}
                 </p>
               )}
@@ -260,7 +484,10 @@ export function App() {
                 params={params}
                 onEngineChange={handleEngineChange}
                 onParamChange={(key, value) =>
-                  setParams((current) => ({ ...current, [key]: value }))
+                  setParams((current) => ({
+                    ...current,
+                    [key]: value,
+                  }))
                 }
                 onPresetSelect={handlePreset}
                 onReset={reset}
@@ -269,6 +496,7 @@ export function App() {
 
             <div className="flex shrink-0 flex-col gap-4 border-t border-slate-800 bg-slate-900/40 p-5">
               <StatsBar stats={result?.stats ?? null} />
+
               <ExportBar
                 onExport={handleExport}
                 pending={exporting}

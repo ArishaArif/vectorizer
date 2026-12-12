@@ -1,6 +1,7 @@
 """FastAPI application: JSON API plus the built single-page frontend."""
 
 from __future__ import annotations
+from .api.auth_routes import router as auth_router
 
 import asyncio
 import logging
@@ -65,6 +66,7 @@ if settings.cors_origins:
     )
 
 app.include_router(router)
+app.include_router(auth_router)
 
 
 def _mount_frontend(application: FastAPI) -> None:

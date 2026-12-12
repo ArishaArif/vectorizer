@@ -1,7 +1,7 @@
 """Application settings, overridable via VECTORIZER_* environment variables."""
 
 from __future__ import annotations
-
+from pydantic import SecretStr
 import os
 from pathlib import Path
 
@@ -10,6 +10,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="VECTORIZER_", env_file=".env")
+    # Database
+    database_url: str
+
+    # Authentication
+    jwt_secret: SecretStr
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
 
     # Storage
     data_dir: Path = Path("/data")
