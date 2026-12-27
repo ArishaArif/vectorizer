@@ -1,5 +1,8 @@
 
-"""Registration, login, and authenticated user endpoints."""
+"""Registration, login, and authenticated user endpoints.
+
+Email verification is temporarily disabled.
+"""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -7,15 +10,18 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.db_models import User
-from app.auth_schemas import (
+from ..database import get_db
+from ..db_models import User
+from ..auth_schemas import (
     RegisterRequest,
     LoginRequest,
+    VerifyEmailRequest,
+    ResendVerificationRequest,
+    RegistrationResponse,
     UserResponse,
     AuthResponse,
 )
-from app.auth_service import (
+from ..auth_service import (
     hash_password,
     verify_password,
     create_access_token,
@@ -28,7 +34,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 @router.post(
     "/register",
-    response_model=AuthResponse,
+    response_model=RegistrationResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def register(data: RegisterRequest, db: Session = Depends(get_db)):
@@ -48,6 +54,9 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
         name=data.name.strip(),
         email=email,
         password_hash=hash_password(data.password),
+        is_verified=True,
+        verification_token_hash=None,
+        verification_expires_at=None,
     )
 
     db.add(user)
@@ -60,12 +69,33 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=409,
             detail="An account with this email already exists.",
-        )
+        ) from None
 
-    return AuthResponse(
-        access_token=create_access_token(user.id),
-        user=user,
+    return RegistrationResponse(
+        message="Account created successfully. You can now log in.",
+        email=user.email,
     )
+
+
+@router.post("/verify-email")
+def verify_email(
+    data: VerifyEmailRequest,
+    db: Session = Depends(get_db),
+):
+    # Verification is temporarily disabled.
+    return {
+        "message": "Email verification is currently disabled. You can log in."
+    }
+
+
+@router.post("/resend-verification")
+def resend_verification(
+    data: ResendVerificationRequest,
+):
+    # Verification emails are temporarily disabled.
+    return {
+        "message": "Email verification is currently disabled."
+    }
 
 
 @router.post("/login", response_model=AuthResponse)

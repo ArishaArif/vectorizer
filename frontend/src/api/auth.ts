@@ -4,6 +4,7 @@ export type AuthUser = {
   name: string;
   email: string;
   created_at: string;
+  is_verified: boolean;
 };
 
 export type AuthResponse = {
@@ -12,12 +13,16 @@ export type AuthResponse = {
   user: AuthUser;
 };
 
+export type RegistrationResponse = {
+  message: string;
+};
+
 const TOKEN_KEY = "vector_ai_token";
 
-async function authRequest(
+async function authRequest<T>(
   endpoint: string,
   data: Record<string, string>,
-): Promise<AuthResponse> {
+): Promise<T> {
   const response = await fetch(`/api/auth/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -30,23 +35,44 @@ async function authRequest(
     throw new Error(result.detail || "Authentication failed.");
   }
 
-  sessionStorage.setItem(TOKEN_KEY, result.access_token);
-  return result;
+  return result as T;
 }
 
 export function register(
   name: string,
   email: string,
   password: string,
-): Promise<AuthResponse> {
-  return authRequest("register", { name, email, password });
+): Promise<RegistrationResponse> {
+  return authRequest<RegistrationResponse>("register", {
+    name,
+    email,
+    password,
+  });
 }
 
-export function login(
+export async function verifyEmail(token: string): Promise<{ message: string }> {
+  return authRequest<{ message: string }>("verify-email", { token });
+}
+
+export async function resendVerification(
+  email: string,
+): Promise<{ message: string }> {
+  return authRequest<{ message: string }>("resend-verification", {
+    email,
+  });
+}
+
+export async function login(
   email: string,
   password: string,
 ): Promise<AuthResponse> {
-  return authRequest("login", { email, password });
+  const result = await authRequest<AuthResponse>("login", {
+    email,
+    password,
+  });
+
+  sessionStorage.setItem(TOKEN_KEY, result.access_token);
+  return result;
 }
 
 export async function getCurrentUser(): Promise<AuthUser | null> {

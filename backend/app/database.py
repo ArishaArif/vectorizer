@@ -1,4 +1,3 @@
-
 """Database engine and session management."""
 
 from sqlalchemy import create_engine

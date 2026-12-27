@@ -1,11 +1,10 @@
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
   fetchConfig,
+  fetchSourceImage,
   requestExport,
-  sourceUrl,
   uploadImage,
 } from "./api/client";
 
@@ -48,8 +47,10 @@ const VIEW_MODES: { id: ViewMode; label: string }[] = [
 
 export function App() {
   const [screen, setScreen] = useState<Screen>("landing");
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [authNotice, setAuthNotice] = useState("");
 
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -57,6 +58,8 @@ export function App() {
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [sourceImageUrl, setSourceImageUrl] = useState<string | null>(null);
 
   const [engineId, setEngineId] = useState("vtracer");
   const [params, setParams] = useState<ParamValues>({});
@@ -124,6 +127,7 @@ export function App() {
       const response = await login(email, password);
 
       setUser(response.user);
+      setAuthNotice("");
       setScreen("workspace");
     },
     [],
@@ -133,8 +137,11 @@ export function App() {
     async (name: string, email: string, password: string) => {
       const response = await register(name, email, password);
 
-      setUser(response.user);
-      setScreen("workspace");
+      setAuthNotice(
+        response.message || "Account created successfully. You can now sign in.",
+      );
+
+      setScreen("signin");
     },
     [],
   );
@@ -144,9 +151,11 @@ export function App() {
 
     setUser(null);
     setUpload(null);
+    setSourceImageUrl(null);
     setUploadError(null);
     setExportError(null);
     setExporting(null);
+    setAuthNotice("");
 
     setScreen("landing");
   }, []);
@@ -183,6 +192,47 @@ export function App() {
     },
     [],
   );
+
+  // Load the original image using the authenticated API.
+  useEffect(() => {
+    if (!upload?.job_id) {
+      setSourceImageUrl(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    let objectUrl: string | null = null;
+
+    fetchSourceImage(upload.job_id, false, controller.signal)
+      .then((url) => {
+        objectUrl = url;
+
+        if (active) {
+          setSourceImageUrl(url);
+        } else {
+          URL.revokeObjectURL(url);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active || controller.signal.aborted) return;
+
+        setUploadError(
+          error instanceof ApiError
+            ? error.message
+            : "Could not load the original image.",
+        );
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [upload?.job_id]);
 
   // Image upload.
   const handleFile = useCallback(async (file: File) => {
@@ -296,8 +346,14 @@ export function App() {
   if (screen === "landing") {
     return (
       <LandingPage
-        onStart={() => setScreen("signup")}
-        onSignIn={() => setScreen("signin")}
+        onStart={() => {
+          setAuthNotice("");
+          setScreen("signup");
+        }}
+        onSignIn={() => {
+          setAuthNotice("");
+          setScreen("signin");
+        }}
       />
     );
   }
@@ -305,11 +361,28 @@ export function App() {
   // Sign in.
   if (screen === "signin") {
     return (
-      <SignIn
-        onBack={() => setScreen("landing")}
-        onSignUp={() => setScreen("signup")}
-        onContinue={handleSignIn}
-      />
+      <>
+        {authNotice && (
+          <div
+            role="status"
+            className="fixed left-1/2 top-4 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-lg border border-emerald-800 bg-emerald-950 px-4 py-3 text-center text-sm text-emerald-300 shadow-lg"
+          >
+            {authNotice}
+          </div>
+        )}
+
+        <SignIn
+          onBack={() => {
+            setAuthNotice("");
+            setScreen("landing");
+          }}
+          onSignUp={() => {
+            setAuthNotice("");
+            setScreen("signup");
+          }}
+          onContinue={handleSignIn}
+        />
+      </>
     );
   }
 
@@ -416,6 +489,7 @@ export function App() {
               type="button"
               onClick={() => {
                 setUpload(null);
+                setSourceImageUrl(null);
                 setUploadError(null);
                 setExportError(null);
               }}
@@ -457,7 +531,7 @@ export function App() {
         <main className="flex min-h-0 flex-1">
           <div className="min-w-0 flex-1">
             <CompareCanvas
-              rasterUrl={sourceUrl(upload.job_id)}
+              rasterUrl={sourceImageUrl ?? ""}
               vectorUrl={vectorUrl}
               width={upload.width}
               height={upload.height}
@@ -468,12 +542,12 @@ export function App() {
 
           <aside className="flex w-[340px] shrink-0 flex-col border-l border-slate-800 bg-slate-950">
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-5">
-              {(traceError || exportError) && (
+              {(traceError || exportError || uploadError) && (
                 <p
                   role="alert"
                   className="rounded-lg bg-red-950/60 px-3 py-2.5 text-sm text-red-300 ring-1 ring-red-900"
                 >
-                  {traceError ?? exportError}
+                  {traceError ?? exportError ?? uploadError}
                 </p>
               )}
 

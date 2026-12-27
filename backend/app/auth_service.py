@@ -1,6 +1,7 @@
+"""Password hashing, JWT authentication, and email verification utilities."""
 
-"""Password hashing and JWT authentication utilities."""
-
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -47,3 +48,20 @@ def decode_access_token(token: str) -> int | None:
         return int(payload["sub"])
     except (jwt.InvalidTokenError, ValueError, TypeError, KeyError):
         return None
+
+
+def create_verification_token() -> str:
+    """Generate a cryptographically secure email verification token."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_verification_token(token: str) -> str:
+    """Hash a verification token before storing it in the database."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def verification_expiry() -> datetime:
+    """Return the verification token expiry time."""
+    return datetime.now(timezone.utc) + timedelta(
+        minutes=settings.verification_token_expire_minutes
+    )
